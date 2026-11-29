@@ -31,6 +31,8 @@ A single runaway script in **n8n**, **CrewAI** or an autonomous coding session c
 | **Claude Code & OpenCode** | Point your terminal coding agent to `localhost:8088`. Restrict daily development budget to $10. |
 | **CrewAI / AutoGen / Swarms** | Eliminates repeated inter-agent chatter by serving cached consensus in 4ms. |
 | **Cursor / VS Code (Teams)** | Issue separate virtual keys to interns/junior devs with pre-allocated budgets. |
+| **OpenBot & Custom Telegram Bots** | Any bot that calls an OpenAI-compatible endpoint gets instant budget control per bot instance and cached FAQ replies at $0.00. |
+| **Hermes / Ollama / LM Studio** | Running local models? Use FinOps Gateway as a unified audit layer — same SHA-256 cache works whether the upstream is cloud or local. |
 
 ---
 
