@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 360" width="100%" height="100%">
+  <style>
+    .term-bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; rx: 12px; }
+    .term-header { fill: #161b22; }
+    .term-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; fill: #8b949e; text-anchor: middle; font-weight: 600; }
+    .dot-red { fill: #ff5f56; }
+    .dot-yellow { fill: #ffbd2e; }
+    .dot-green { fill: #27c93f; }
+    .txt { font-family: "JetBrains Mono", "SF Mono", Consolas, Menlo, monospace; font-size: 13px; }
+    .dim { fill: #6e7681; }
+    .cmd { fill: #f0f6fc; }
+    .green { fill: #3fb950; font-weight: bold; }
+    .cyan { fill: #58a6ff; }
+    .yellow { fill: #d29922; }
+    .white { fill: #c9d1d9; }
+
+    /* CSS Keyframe Animation Loop (Simulando o GIF no próprio SVG sem peso de bytes!) */
+    @keyframes line1 { 0%, 5% { opacity: 0; } 10%, 100% { opacity: 1; } }
+    @keyframes line2 { 0%, 15% { opacity: 0; } 20%, 100% { opacity: 1; } }
+    @keyframes line3 { 0%, 30% { opacity: 0; } 35%, 100% { opacity: 1; } }
+    @keyframes line4 { 0%, 45% { opacity: 0; } 50%, 100% { opacity: 1; } }
+    @keyframes line5 { 0%, 65% { opacity: 0; } 70%, 100% { opacity: 1; } }
+    @keyframes line6 { 0%, 80% { opacity: 0; } 85%, 100% { opacity: 1; } }
+
+    .step1 { animation: line1 8s infinite; }
+    .step2 { animation: line2 8s infinite; }
+    .step3 { animation: line3 8s infinite; }
+    .step4 { animation: line4 8s infinite; }
+    .step5 { animation: line5 8s infinite; }
+    .step6 { animation: line6 8s infinite; }
+  </style>
+
+  <!-- Janela de Terminal -->
+  <rect width="800" height="360" class="term-bg"/>
+  <path d="M0 12 C0 5.37 5.37 0 12 0 L788 0 C794.63 0 800 5.37 800 12 L800 38 L0 38 Z" class="term-header"/>
+  
+  <!-- Botoes Mac -->
+  <circle cx="20" cy="19" r="6" class="dot-red"/>
+  <circle cx="38" cy="19" r="6" class="dot-yellow"/>
+  <circle cx="56" cy="19" r="6" class="dot-green"/>
+  <text x="400" y="24" class="term-title">terminal — finops-gateway demo</text>
+
+  <!-- Conteudo do Terminal Animado -->
+  <g transform="translate(25, 70)">
+    <!-- Linha 1: Prompt Inicial -->
+    <g class="step1">
+      <text y="0" class="txt"><tspan class="cyan">agent-runner@production</tspan><tspan class="dim">:</tspan><tspan class="yellow">~/n8n-agent</tspan><tspan class="dim">$</tspan> <tspan class="cmd">curl -i http://localhost:8088/v1/chat/completions \</tspan></text>
+      <text y="20" class="txt dim">     -H "Authorization: Bearer sk-finops-n8n" \</text>
+      <text y="40" class="txt dim">     -d '{"model": "deepseek-v3", "messages": [{"role": "user", "content": "analyze_leads"}]}'</text>
+    </g>
+
+    <!-- Linha 2: Resposta Inicial (MISS) -->
+    <g class="step2">
+      <text y="75" class="txt white">HTTP/1.1 200 OK</text>
+      <text y="95" class="txt dim">X-FinOps-Cache: <tspan class="yellow">MISS</tspan> | X-FinOps-Agent: N8N-SCRAPER</text>
+      <text y="115" class="txt white">{"status": "processed", "tokens": 1420, "time": "840ms"}</text>
+    </g>
+
+    <!-- Linha 3: O Agente repete a chamada em loop -->
+    <g class="step3">
+      <text y="150" class="txt"><tspan class="cyan">agent-runner@production</tspan><tspan class="dim">:</tspan><tspan class="yellow">~/n8n-agent</tspan><tspan class="dim">$</tspan> <tspan class="cmd"># [10 seconds later] Rogue loop calls identical query:</tspan></text>
+      <text y="170" class="txt"><tspan class="cyan">agent-runner@production</tspan><tspan class="dim">:</tspan><tspan class="yellow">~/n8n-agent</tspan><tspan class="dim">$</tspan> <tspan class="cmd">curl -i http://localhost:8088/v1/chat/completions ...</tspan></text>
+    </g>
+
+    <!-- Linha 4: O Milagre do Cache Hit -->
+    <g class="step4">
+      <text y="205" class="txt white">HTTP/1.1 200 OK</text>
+      <text y="225" class="txt green">X-FinOps-Cache: HIT (Zero Cost) ⚡</text>
+      <text y="245" class="txt cyan">X-FinOps-Tokens-Saved: 1,420 tokens | Latency: 4ms</text>
+    </g>
+
+    <!-- Linha 5: O Guardião de Orçamento -->
+    <g class="step5">
+      <text y="275" class="txt green">[PROTECTION ENGAGED] Budget Limit Kept Safe. $0.00 Billed to Card.</text>
+    </g>
+  </g>
+</svg>
