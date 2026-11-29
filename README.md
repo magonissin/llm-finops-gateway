@@ -113,9 +113,4 @@ Your gateway ships with a zero-setup local database (`finops_gateway.db`):
 
 ---
 
-## 🛡️ License & Commercial Consulting
-
-Licensed under the MIT License. Built for rock-solid local and enterprise execution.
-
-Need custom agent scaffolding, enterprise SLA monitoring, or private cloud deployment?  
-Contact our engineering team: `contact@neuralclaw.io`
+*Licensed under the MIT License.*
