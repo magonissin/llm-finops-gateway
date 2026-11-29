@@ -10,6 +10,9 @@ async def init_db():
     if db_dir:
         os.makedirs(db_dir, exist_ok=True)
     async with aiosqlite.connect(DB_PATH) as db:
+        # WAL mode: reduces write lock contention under concurrent requests
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute("PRAGMA synchronous=NORMAL")
         # Table 1: Virtual Keys & Budget Control
         await db.execute('''
             CREATE TABLE IF NOT EXISTS budgets (
@@ -71,12 +74,17 @@ async def get_budget_status(virtual_key: str) -> dict:
 
 
 async def add_spend_by_alias(key_alias: str, cost: float):
+    """Atomic debit: only updates if still within budget. Returns True if debited."""
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            'UPDATE budgets SET current_spend = current_spend + ? WHERE key_alias = ?',
-            (cost, key_alias)
-        )
+        await db.execute("PRAGMA journal_mode=WAL")
+        cursor = await db.execute('''
+            UPDATE budgets
+            SET current_spend = current_spend + ?
+            WHERE key_alias = ?
+              AND (max_budget = 0 OR current_spend + ? <= max_budget)
+        ''', (cost, key_alias, cost))
         await db.commit()
+        return cursor.rowcount > 0  # False = budget exceeded during the request
 
 
 # ── Semantic Cache ────────────────────────────────────────────────────────────

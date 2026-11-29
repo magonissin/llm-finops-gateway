@@ -2,6 +2,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 from sentence_transformers import SentenceTransformer
+from concurrent.futures import ThreadPoolExecutor
+import asyncio
 import httpx
 import os
 import uvicorn
@@ -15,6 +17,17 @@ CACHE_THRESHOLD  = float(os.environ.get("SEMANTIC_THRESHOLD", "0.90"))
 
 # Loaded once at startup — stays in RAM (~80MB, CPU-only)
 embedder: SentenceTransformer = None
+_executor = ThreadPoolExecutor(max_workers=2)   # offloads CPU-bound encode() from event loop
+
+
+def _encode_sync(text: str):
+    """CPU-bound — runs in thread pool, never blocks the async event loop."""
+    return embedder.encode(text).astype("float32").tobytes()
+
+
+async def _encode(text: str) -> bytes:
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(_executor, _encode_sync, text)
 
 
 @asynccontextmanager
@@ -25,11 +38,12 @@ async def lifespan(app: FastAPI):
     await budget_db.init_db()
     print("[FinOps] Gateway ready — semantic cache active.")
     yield
+    _executor.shutdown(wait=False)
 
 
 app = FastAPI(
     title="LLM FinOps Gateway",
-    description="Pre-flight Budget Guard + Semantic Cache (cosine ≥ 0.96) for AI Agents",
+    description="Pre-flight Budget Guard + Semantic Cache (cosine ≥ 0.90) for AI Agents",
     version="2.0.0",
     lifespan=lifespan,
 )
@@ -92,8 +106,7 @@ async def chat_completions(request: Request):
     ).strip()
 
     if prompt_text:
-        embedding  = embedder.encode(prompt_text)           # ~10ms on CPU
-        emb_bytes  = embedding.astype("float32").tobytes()
+        emb_bytes  = await _encode(prompt_text)          # non-blocking, runs in thread pool
         hit        = await budget_db.find_semantic_match(emb_bytes, threshold=CACHE_THRESHOLD)
 
         if hit:
