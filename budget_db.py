@@ -1,14 +1,16 @@
 import aiosqlite
 import os
-import hashlib
 import json
+import numpy as np
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "finops_gateway.db")
 
 async def init_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    db_dir = os.path.dirname(DB_PATH)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
     async with aiosqlite.connect(DB_PATH) as db:
-        # Tabela 1: Controle de Orçamento e Chaves Virtuais
+        # Table 1: Virtual Keys & Budget Control
         await db.execute('''
             CREATE TABLE IF NOT EXISTS budgets (
                 key_alias TEXT PRIMARY KEY,
@@ -17,7 +19,21 @@ async def init_db():
                 current_spend REAL DEFAULT 0.0
             )
         ''')
-        # Tabela 2: Cache de Respostas (Evita requisições idênticas em loops)
+        # Table 2: Semantic Cache (embedding BLOB + cosine similarity lookup)
+        await db.execute('''
+            CREATE TABLE IF NOT EXISTS semantic_cache (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                model TEXT,
+                prompt_text TEXT,
+                embedding BLOB NOT NULL,
+                response_json TEXT NOT NULL,
+                tokens_saved INTEGER DEFAULT 0,
+                cost_saved REAL DEFAULT 0.0,
+                hit_count INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        # Table 3: Legacy exact cache (kept for 1-version transition)
         await db.execute('''
             CREATE TABLE IF NOT EXISTS response_cache (
                 payload_hash TEXT PRIMARY KEY,
@@ -27,12 +43,12 @@ async def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         ''')
-        # Seed inicial de exemplo (Demo)
+        # Seed demo virtual keys
         default_agents = [
-            ("SUPPORT-AGENT", "sk-finops-support", 25.0),
-            ("N8N-SCRAPER", "sk-finops-n8n", 50.0),
-            ("RESEARCHER", "sk-finops-researcher", 15.0),
-            ("TEST-AGENT", "sk-finops-test", 1.0)
+            ("SUPPORT-AGENT",  "sk-finops-support",    25.0),
+            ("N8N-SCRAPER",    "sk-finops-n8n",        50.0),
+            ("RESEARCHER",     "sk-finops-researcher", 15.0),
+            ("TEST-AGENT",     "sk-finops-test",        1.0),
         ]
         for alias, key, budget in default_agents:
             await db.execute('''
@@ -41,6 +57,9 @@ async def init_db():
             ''', (alias, key, budget))
         await db.commit()
 
+
+# ── Budget helpers ────────────────────────────────────────────────────────────
+
 async def get_budget_status(virtual_key: str) -> dict:
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
@@ -48,48 +67,115 @@ async def get_budget_status(virtual_key: str) -> dict:
             (virtual_key,)
         ) as cursor:
             row = await cursor.fetchone()
-            if row:
-                return {
-                    "key_alias": row[0],
-                    "max_budget": row[1],
-                    "current_spend": row[2]
-                }
-            return None
+            return {"key_alias": row[0], "max_budget": row[1], "current_spend": row[2]} if row else None
+
 
 async def add_spend_by_alias(key_alias: str, cost: float):
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute('''
-            UPDATE budgets
-            SET current_spend = current_spend + ?
-            WHERE key_alias = ?
-        ''', (cost, key_alias))
+        await db.execute(
+            'UPDATE budgets SET current_spend = current_spend + ? WHERE key_alias = ?',
+            (cost, key_alias)
+        )
         await db.commit()
 
-# --- Funções de Cache de Respostas ---
 
-def compute_payload_hash(model: str, messages: list) -> str:
-    """Calcula hash determinístico do payload de mensagens."""
-    normalized = json.dumps({"model": model, "messages": messages}, sort_keys=True)
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+# ── Semantic Cache ────────────────────────────────────────────────────────────
 
-async def get_cached_response(payload_hash: str) -> dict:
+def _cosine_similarity(a: bytes, b: bytes) -> float:
+    """Fast cosine similarity between two float32 numpy blobs."""
+    va = np.frombuffer(a, dtype=np.float32)
+    vb = np.frombuffer(b, dtype=np.float32)
+    denom = np.linalg.norm(va) * np.linalg.norm(vb)
+    return float(np.dot(va, vb) / denom) if denom > 0 else 0.0
+
+
+async def find_semantic_match(emb_bytes: bytes, threshold: float = 0.96) -> dict | None:
+    """
+    Linear scan of semantic_cache. Returns the best match above threshold.
+    Scales to ~10k entries without issue. For >100k entries: migrate to sqlite-vec or Qdrant.
+    """
+    best = None
+    best_sim = threshold - 0.001  # must beat threshold to qualify
+
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
-            'SELECT response_json, tokens_saved FROM response_cache WHERE payload_hash = ?',
-            (payload_hash,)
+            'SELECT id, embedding, response_json, tokens_saved, cost_saved FROM semantic_cache'
         ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                return {
-                    "response": json.loads(row[0]),
-                    "tokens_saved": row[1]
-                }
-            return None
+            async for row in cursor:
+                cache_id, stored_emb, response_json, tokens_saved, cost_saved = row
+                sim = _cosine_similarity(emb_bytes, stored_emb)
+                if sim > best_sim:
+                    best_sim = sim
+                    best = {
+                        "id": cache_id,
+                        "similarity": sim,
+                        "response": json.loads(response_json),
+                        "tokens_saved": tokens_saved,
+                        "cost_saved": cost_saved,
+                    }
+    return best
 
-async def save_cached_response(payload_hash: str, model: str, response: dict, tokens_saved: int):
+
+async def save_embedding(
+    model: str,
+    prompt_text: str,
+    emb_bytes: bytes,
+    response: dict,
+    tokens_saved: int,
+    cost_saved: float,
+):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute('''
-            INSERT OR REPLACE INTO response_cache (payload_hash, model, response_json, tokens_saved)
-            VALUES (?, ?, ?, ?)
-        ''', (payload_hash, model, json.dumps(response), tokens_saved))
+            INSERT INTO semantic_cache
+                (model, prompt_text, embedding, response_json, tokens_saved, cost_saved)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', (model, prompt_text, emb_bytes, json.dumps(response), tokens_saved, cost_saved))
         await db.commit()
+
+
+async def increment_hit_count(cache_id: int):
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            'UPDATE semantic_cache SET hit_count = hit_count + 1 WHERE id = ?',
+            (cache_id,)
+        )
+        await db.commit()
+
+
+# ── Telemetry helpers ─────────────────────────────────────────────────────────
+
+async def get_telemetry() -> dict:
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute('''
+            SELECT
+                COALESCE(SUM(hit_count), 0),
+                COALESCE(SUM(tokens_saved * hit_count), 0),
+                COALESCE(SUM(cost_saved * hit_count), 0),
+                COUNT(*)
+            FROM semantic_cache
+        ''') as cursor:
+            row = await cursor.fetchone()
+            total_hits, total_tokens, total_cost, total_entries = row
+
+        agents = []
+        async with db.execute(
+            'SELECT key_alias, current_spend, max_budget FROM budgets ORDER BY current_spend DESC'
+        ) as cursor:
+            async for r in cursor:
+                alias, spend, budget = r
+                pct = round((spend / budget * 100), 1) if budget > 0 else 0.0
+                agents.append({
+                    "agent": alias,
+                    "spend_usd": round(spend, 4),
+                    "budget_usd": budget,
+                    "pct_used": pct,
+                })
+
+        return {
+            "cache_entries": total_entries,
+            "total_cache_hits": total_hits,
+            "total_tokens_saved": total_tokens,
+            "total_cost_saved_usd": round(total_cost, 4),
+            "cache_hit_rate_note": "Hit rate tracked per-request in X-FinOps-Cache headers",
+            "agents": agents,
+        }

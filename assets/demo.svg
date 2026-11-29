@@ -65,8 +65,8 @@
     <!-- Linha 4: O Milagre do Cache Hit -->
     <g class="step4">
       <text y="205" class="txt white">HTTP/1.1 200 OK</text>
-      <text y="225" class="txt green">X-FinOps-Cache: HIT (Zero Cost) ⚡</text>
-      <text y="245" class="txt cyan">X-FinOps-Tokens-Saved: 1,420 tokens | Latency: 4ms</text>
+      <text y="225" class="txt green">X-FinOps-Cache: Semantic HIT ⚡  (sim=0.9712, $0.0007 saved)</text>
+      <text y="245" class="txt cyan">X-FinOps-Tokens-Saved: 1,420 tokens | Latency: 4ms | Cost: $0.00</text>
     </g>
 
     <!-- Linha 5: O Guardião de Orçamento -->

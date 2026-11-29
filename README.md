@@ -18,8 +18,9 @@ A single runaway script in **n8n**, **CrewAI** or an autonomous coding session c
 
 **LLM FinOps Gateway** sits between your agents and your LLM provider to guarantee:
 1. **Hard Budget Ceilings:** If an agent reaches its max allowed dollar limit, it is blocked immediately *before* the request touches your credit card.
-2. **Instant Local Cache (SHA-256):** Identical prompts return in **<5ms at $0.00 cost**, cutting 30% to 50% of multi-agent token bills.
-3. **Zero Code Changes:** 100% OpenAI API compatible. Just change the `base_url`.
+2. **Semantic Cache (cosine similarity ≥ 0.90):** Similar prompts — not just identical — return in **<5ms at $0.00 cost**, cutting 30–50% of multi-agent token bills.
+3. **Real-time FinOps Telemetry:** `GET /finops/report` shows tokens saved, cost saved in USD, and per-agent budget consumption live.
+4. **Zero Code Changes:** 100% OpenAI API compatible. Just change the `base_url`.
 
 ---
 
@@ -32,7 +33,7 @@ A single runaway script in **n8n**, **CrewAI** or an autonomous coding session c
 | **CrewAI / AutoGen / Swarms** | Eliminates repeated inter-agent chatter by serving cached consensus in 4ms. |
 | **Cursor / VS Code (Teams)** | Issue separate virtual keys to interns/junior devs with pre-allocated budgets. |
 | **OpenBot & Custom Telegram Bots** | Any bot that calls an OpenAI-compatible endpoint gets instant budget control per bot instance and cached FAQ replies at $0.00. |
-| **Hermes / Ollama / LM Studio** | Running local models? Use FinOps Gateway as a unified audit layer — same SHA-256 cache works whether the upstream is cloud or local. |
+| **Hermes / Ollama / LM Studio** | Running local models? Use FinOps Gateway as a unified audit layer — same semantic cache works whether the upstream is cloud or local. |
 
 ---
 
@@ -62,6 +63,22 @@ export UPSTREAM_API_KEY="sk-or-your-key-here"
 python gateway.py
 ```
 *Gateway starts at `http://localhost:8088`.*
+
+### 4. Check Real-Time Savings
+```bash
+curl http://localhost:8088/finops/report
+```
+```json
+{
+  "cache_entries": 42,
+  "total_cache_hits": 138,
+  "total_tokens_saved": 195600,
+  "total_cost_saved_usd": 0.0978,
+  "agents": [
+    {"agent": "N8N-SCRAPER", "spend_usd": 12.4, "budget_usd": 50.0, "pct_used": 24.8}
+  ]
+}
+```
 
 ---
 

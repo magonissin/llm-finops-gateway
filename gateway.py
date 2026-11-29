@@ -1,50 +1,74 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from contextlib import asynccontextmanager
+from sentence_transformers import SentenceTransformer
 import httpx
 import os
 import uvicorn
-from contextlib import asynccontextmanager
 import budget_db
+from telemetry import router as telemetry_router
 
-# Upstream padrão: pode ser OpenRouter, DeepSeek, LiteLLM local ou OpenAI
-UPSTREAM_URL = os.environ.get("UPSTREAM_API_URL", "https://openrouter.ai/api/v1")
+# ── Config ────────────────────────────────────────────────────────────────────
+UPSTREAM_URL     = os.environ.get("UPSTREAM_API_URL", "https://openrouter.ai/api/v1")
 UPSTREAM_API_KEY = os.environ.get("UPSTREAM_API_KEY", "")
+CACHE_THRESHOLD  = float(os.environ.get("SEMANTIC_THRESHOLD", "0.90"))
+
+# Loaded once at startup — stays in RAM (~80MB, CPU-only)
+embedder: SentenceTransformer = None
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global embedder
+    print("[FinOps] Loading sentence-transformers (all-MiniLM-L6-v2)...")
+    embedder = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
     await budget_db.init_db()
+    print("[FinOps] Gateway ready — semantic cache active.")
     yield
+
 
 app = FastAPI(
     title="LLM FinOps Gateway",
-    description="Zero-Overengineering Pre-flight Budget & Cache Gateway for AI Agents",
-    version="1.0.0",
-    lifespan=lifespan
+    description="Pre-flight Budget Guard + Semantic Cache (cosine ≥ 0.96) for AI Agents",
+    version="2.0.0",
+    lifespan=lifespan,
 )
+app.include_router(telemetry_router)
+
+
+# ── Health ────────────────────────────────────────────────────────────────────
 
 @app.get("/health")
 async def health():
-    return {"status": "online", "engine": "LLM FinOps Gateway SOTA 2027"}
+    return {
+        "status": "online",
+        "version": "2.0.0",
+        "engine": "LLM FinOps Gateway SOTA 2027",
+        "semantic_cache": "active",
+        "threshold": CACHE_THRESHOLD,
+    }
+
+
+# ── Main proxy ────────────────────────────────────────────────────────────────
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
-    # 1. Autenticação e Verificação da Chave Virtual
+    # 1. Virtual key auth
     auth_header = request.headers.get("Authorization", "")
     virtual_key = auth_header.replace("Bearer ", "").strip()
-    
+
     budget = await budget_db.get_budget_status(virtual_key)
     if not budget:
-        # Se a chave não existir na tabela, recusa imediatamente
         return JSONResponse(
             status_code=401,
             content={"error": "Unauthorized: Virtual Key not registered in FinOps Gateway."}
         )
-    
-    agent_name = budget["key_alias"]
-    max_budget = budget["max_budget"]
+
+    agent_name   = budget["key_alias"]
+    max_budget   = budget["max_budget"]
     current_spend = budget["current_spend"]
 
-    # 2. Barreira Financeira Pre-flight (Evita loop de gastos descontrolados)
+    # 2. Pre-flight budget guard
     if max_budget > 0 and current_spend >= max_budget:
         return JSONResponse(
             status_code=429,
@@ -53,33 +77,45 @@ async def chat_completions(request: Request):
                 "agent": agent_name,
                 "current_spend": current_spend,
                 "max_budget": max_budget,
-                "message": f"Agent '{agent_name}' was blocked by Pre-flight FinOps to protect your bill."
+                "message": f"Agent '{agent_name}' was blocked by Pre-flight FinOps to protect your bill.",
             }
         )
 
-    body = await request.json()
-    model = body.get("model", "default")
+    body     = await request.json()
+    model    = body.get("model", "default")
     messages = body.get("messages", [])
 
-    # 3. Short-circuit de Cache (Zero Latência e Custo $0.00 se requisição for idêntica)
-    payload_hash = budget_db.compute_payload_hash(model, messages)
-    cached = await budget_db.get_cached_response(payload_hash)
-    if cached:
-        return JSONResponse(
-            content=cached["response"],
-            headers={
-                "X-FinOps-Cache": "HIT",
-                "X-FinOps-Tokens-Saved": str(cached["tokens_saved"]),
-                "X-FinOps-Agent": agent_name
-            }
-        )
+    # 3. Semantic Cache lookup
+    prompt_text = " ".join(
+        m.get("content", "") for m in messages
+        if isinstance(m.get("content"), str)
+    ).strip()
 
-    # 4. Repasse Transparente para o Upstream
+    if prompt_text:
+        embedding  = embedder.encode(prompt_text)           # ~10ms on CPU
+        emb_bytes  = embedding.astype("float32").tobytes()
+        hit        = await budget_db.find_semantic_match(emb_bytes, threshold=CACHE_THRESHOLD)
+
+        if hit:
+            await budget_db.increment_hit_count(hit["id"])
+            return JSONResponse(
+                content=hit["response"],
+                headers={
+                    "X-FinOps-Cache":        "HIT",
+                    "X-FinOps-Similarity":   str(round(hit["similarity"], 4)),
+                    "X-FinOps-Tokens-Saved": str(hit["tokens_saved"]),
+                    "X-FinOps-Cost-Saved":   f"${hit['cost_saved']:.4f}",
+                    "X-FinOps-Agent":        agent_name,
+                }
+            )
+    else:
+        emb_bytes = None
+
+    # 4. Transparent upstream proxy
     headers = {"Content-Type": "application/json"}
     if UPSTREAM_API_KEY:
         headers["Authorization"] = f"Bearer {UPSTREAM_API_KEY}"
     else:
-        # Repassa o mesmo header se o upstream usar chave do próprio cliente
         headers["Authorization"] = auth_header
 
     try:
@@ -87,26 +123,28 @@ async def chat_completions(request: Request):
             resp = await client.post(
                 f"{UPSTREAM_URL}/chat/completions",
                 json=body,
-                headers=headers
+                headers=headers,
             )
             data = resp.json()
 
-            # 5. Se sucesso, salvar no cache e atualizar telemetria de gastos
-            if resp.status_code == 200:
-                usage = data.get("usage", {})
-                total_tokens = usage.get("total_tokens", 0)
-                
-                # Exemplo simples de custo estimado (~$0.50 por 1M tokens)
-                estimated_cost = (total_tokens / 1_000_000) * 0.50
+            # 5. On success: save embedding + update spend telemetry
+            if resp.status_code == 200 and emb_bytes is not None:
+                usage         = data.get("usage", {})
+                total_tokens  = usage.get("total_tokens", 0)
+                estimated_cost = (total_tokens / 1_000_000) * 0.50   # ~$0.50/1M tokens
+
                 await budget_db.add_spend_by_alias(agent_name, estimated_cost)
-                
-                # Salvar no cache
-                await budget_db.save_cached_response(payload_hash, model, data, total_tokens)
+                await budget_db.save_embedding(
+                    model, prompt_text, emb_bytes, data, total_tokens, estimated_cost
+                )
 
             return JSONResponse(
                 status_code=resp.status_code,
                 content=data,
-                headers={"X-FinOps-Cache": "MISS", "X-FinOps-Agent": agent_name}
+                headers={
+                    "X-FinOps-Cache": "MISS",
+                    "X-FinOps-Agent": agent_name,
+                }
             )
 
     except Exception as e:
@@ -114,6 +152,7 @@ async def chat_completions(request: Request):
             status_code=502,
             content={"error": "Bad Gateway", "details": str(e)}
         )
+
 
 if __name__ == "__main__":
     uvicorn.run("gateway:app", host="0.0.0.0", port=8088, reload=False)
