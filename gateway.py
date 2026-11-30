@@ -1,8 +1,6 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
-from sentence_transformers import SentenceTransformer
-from concurrent.futures import ThreadPoolExecutor
 import asyncio
 import httpx
 import os
@@ -13,38 +11,22 @@ from telemetry import router as telemetry_router
 # ── Config ────────────────────────────────────────────────────────────────────
 UPSTREAM_URL     = os.environ.get("UPSTREAM_API_URL", "https://openrouter.ai/api/v1")
 UPSTREAM_API_KEY = os.environ.get("UPSTREAM_API_KEY", "")
-CACHE_THRESHOLD  = float(os.environ.get("SEMANTIC_THRESHOLD", "0.90"))
-
-# Loaded once at startup — stays in RAM (~80MB, CPU-only)
-embedder: SentenceTransformer = None
-_executor = ThreadPoolExecutor(max_workers=2)   # offloads CPU-bound encode() from event loop
-
-
-def _encode_sync(text: str):
-    """CPU-bound — runs in thread pool, never blocks the async event loop."""
-    return embedder.encode(text).astype("float32").tobytes()
-
-
-async def _encode(text: str) -> bytes:
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(_executor, _encode_sync, text)
+CACHE_THRESHOLD  = float(os.environ.get("SEMANTIC_THRESHOLD", "0.85"))
+PORT             = int(os.environ.get("PORT", "8780"))
+HOST             = os.environ.get("HOST", "0.0.0.0")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global embedder
-    print("[FinOps] Loading sentence-transformers (all-MiniLM-L6-v2)...")
-    embedder = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
     await budget_db.init_db()
-    print("[FinOps] Gateway ready — semantic cache active.")
+    print("[FinOps] Gateway ready — Zero-Model Semantic Cache & Pre-flight Budget Guard active.")
     yield
-    _executor.shutdown(wait=False)
 
 
 app = FastAPI(
     title="LLM FinOps Gateway",
-    description="Pre-flight Budget Guard + Semantic Cache (cosine ≥ 0.90) for AI Agents",
-    version="2.0.0",
+    description="Pre-flight Budget Guard + Zero-Model Semantic Cache for AI Agents",
+    version="2.1.0",
     lifespan=lifespan,
 )
 app.include_router(telemetry_router)
@@ -56,8 +38,8 @@ app.include_router(telemetry_router)
 async def health():
     return {
         "status": "online",
-        "version": "2.0.0",
-        "engine": "LLM FinOps Gateway SOTA 2027",
+        "version": "2.1.0",
+        "engine": "LLM FinOps Gateway SOTA 2027 (Zero-Model)",
         "semantic_cache": "active",
         "threshold": CACHE_THRESHOLD,
     }
@@ -67,36 +49,31 @@ async def health():
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
-    # 1. Virtual key auth
+    # 1. Virtual key auth (optional transparent mode if empty)
     auth_header = request.headers.get("Authorization", "")
     virtual_key = auth_header.replace("Bearer ", "").strip()
 
-    budget = await budget_db.get_budget_status(virtual_key)
-    if not budget:
-        return JSONResponse(
-            status_code=401,
-            content={"error": "Unauthorized: Virtual Key not registered in FinOps Gateway."}
-        )
-
-    agent_name   = budget["key_alias"]
-    max_budget   = budget["max_budget"]
-    current_spend = budget["current_spend"]
+    budget = await budget_db.get_budget_status(virtual_key) if virtual_key else None
+    agent_name = budget["key_alias"] if budget else "ANONYMOUS"
 
     # 2. Pre-flight budget guard
-    if max_budget > 0 and current_spend >= max_budget:
-        return JSONResponse(
-            status_code=429,
-            content={
-                "error": "Budget Limit Exceeded",
-                "agent": agent_name,
-                "current_spend": current_spend,
-                "max_budget": max_budget,
-                "message": f"Agent '{agent_name}' was blocked by Pre-flight FinOps to protect your bill.",
-            }
-        )
+    if budget:
+        max_budget = budget["max_budget"]
+        current_spend = budget["current_spend"]
+        if max_budget > 0 and current_spend >= max_budget:
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "error": "Budget Limit Exceeded",
+                    "agent": agent_name,
+                    "current_spend": current_spend,
+                    "max_budget": max_budget,
+                    "message": f"Agent '{agent_name}' was blocked by Pre-flight FinOps to protect your bill.",
+                }
+            )
 
-    body     = await request.json()
-    model    = body.get("model", "default")
+    body = await request.json()
+    model = body.get("model", "default")
     messages = body.get("messages", [])
 
     # 3. Semantic Cache lookup
@@ -106,23 +83,19 @@ async def chat_completions(request: Request):
     ).strip()
 
     if prompt_text:
-        emb_bytes  = await _encode(prompt_text)          # non-blocking, runs in thread pool
-        hit        = await budget_db.find_semantic_match(emb_bytes, threshold=CACHE_THRESHOLD)
-
+        hit = await budget_db.find_semantic_match(prompt_text, model=model, threshold=CACHE_THRESHOLD)
         if hit:
             await budget_db.increment_hit_count(hit["id"])
             return JSONResponse(
                 content=hit["response"],
                 headers={
-                    "X-FinOps-Cache":        "HIT",
-                    "X-FinOps-Similarity":   str(round(hit["similarity"], 4)),
+                    "X-FinOps-Cache": "HIT",
+                    "X-FinOps-Similarity": str(round(hit["similarity"], 4)),
                     "X-FinOps-Tokens-Saved": str(hit["tokens_saved"]),
-                    "X-FinOps-Cost-Saved":   f"${hit['cost_saved']:.4f}",
-                    "X-FinOps-Agent":        agent_name,
+                    "X-FinOps-Cost-Saved": f"${hit['cost_saved']:.4f}",
+                    "X-FinOps-Agent": agent_name,
                 }
             )
-    else:
-        emb_bytes = None
 
     # 4. Transparent upstream proxy
     headers = {"Content-Type": "application/json"}
@@ -134,38 +107,53 @@ async def chat_completions(request: Request):
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
-                f"{UPSTREAM_URL}/chat/completions",
+                f"{UPSTREAM_URL.rstrip('/')}/chat/completions",
                 json=body,
                 headers=headers,
             )
-            data = resp.json()
-
-            # 5. On success: save embedding + update spend telemetry
-            if resp.status_code == 200 and emb_bytes is not None:
-                usage         = data.get("usage", {})
-                total_tokens  = usage.get("total_tokens", 0)
-                estimated_cost = (total_tokens / 1_000_000) * 0.50   # ~$0.50/1M tokens
-
-                await budget_db.add_spend_by_alias(agent_name, estimated_cost)
-                await budget_db.save_embedding(
-                    model, prompt_text, emb_bytes, data, total_tokens, estimated_cost
-                )
-
-            return JSONResponse(
-                status_code=resp.status_code,
-                content=data,
-                headers={
-                    "X-FinOps-Cache": "MISS",
-                    "X-FinOps-Agent": agent_name,
-                }
-            )
-
-    except Exception as e:
+    except Exception as exc:
         return JSONResponse(
             status_code=502,
-            content={"error": "Bad Gateway", "details": str(e)}
+            content={"error": "Upstream Connection Failed", "detail": str(exc)}
         )
+
+    if resp.status_code != 200:
+        return JSONResponse(status_code=resp.status_code, content=resp.json())
+
+    response_data = resp.json()
+
+    # 5. Calculate cost & debit budget
+    usage = response_data.get("usage", {})
+    prompt_tokens = usage.get("prompt_tokens", 0)
+    completion_tokens = usage.get("completion_tokens", 0)
+    total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
+
+    # Estimate cost ($0.0015 / 1k tokens baseline)
+    cost = round((total_tokens / 1000.0) * 0.0015, 6)
+
+    if budget:
+        await budget_db.add_spend_by_alias(agent_name, cost)
+
+    # 6. Store in semantic cache
+    if prompt_text:
+        await budget_db.save_semantic_entry(
+            model=model,
+            prompt_text=prompt_text,
+            response=response_data,
+            tokens_saved=total_tokens,
+            cost_saved=cost,
+        )
+
+    return JSONResponse(
+        content=response_data,
+        headers={
+            "X-FinOps-Cache": "MISS",
+            "X-FinOps-Cost": f"${cost:.6f}",
+            "X-FinOps-Tokens": str(total_tokens),
+            "X-FinOps-Agent": agent_name,
+        }
+    )
 
 
 if __name__ == "__main__":
-    uvicorn.run("gateway:app", host="0.0.0.0", port=8088, reload=False)
+    uvicorn.run("gateway:app", host=HOST, port=PORT, reload=False)

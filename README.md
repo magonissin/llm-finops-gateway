@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 <img src="assets/banner.svg" alt="LLM FinOps Gateway" width="800"/>
 
@@ -9,6 +9,9 @@
 
 </div>
 
+> **v2.1 — Zero-Model Edition** · No PyTorch · No sentence-transformers · Instant startup · Port 8780
+>
+> Pure Python N-gram semantic engine — 2.5 GB lighter, deploys anywhere.
 ---
 
 ## ⚡ The Problem It Solves
@@ -18,7 +21,7 @@ A single runaway script in **n8n**, **CrewAI** or an autonomous coding session c
 
 **LLM FinOps Gateway** sits between your agents and your LLM provider to guarantee:
 1. **Hard Budget Ceilings:** If an agent reaches its max allowed dollar limit, it is blocked immediately *before* the request touches your credit card.
-2. **Semantic Cache (cosine similarity ≥ 0.90):** Similar prompts — not just identical — return in **<5ms at $0.00 cost**, cutting 30–50% of multi-agent token bills.
+2. **Semantic Cache — Zero-Model N-gram engine (threshold ≥ 0.85, no PyTorch required):** Similar prompts — not just identical — return in **<5ms at $0.00 cost**, cutting 30–50% of multi-agent token bills.
 3. **Real-time FinOps Telemetry:** `GET /finops/report` shows tokens saved, cost saved in USD, and per-agent budget consumption live.
 4. **Zero Code Changes:** 100% OpenAI API compatible. Just change the `base_url`.
 
@@ -92,7 +95,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url="http://localhost:8088/v1",
-    api_key="sk-finops-support" # Virtual key tracked in your local SQLite DB
+    api_key="<YOUR_VIRTUAL_KEY>" # Virtual key tracked in your local SQLite DB
 )
 
 response = client.chat.completions.create(
@@ -105,7 +108,7 @@ print(response.choices[0].message.content)
 ### cURL
 ```bash
 curl http://localhost:8088/v1/chat/completions \
-  -H "Authorization: Bearer sk-finops-n8n" \
+  -H "Authorization: Bearer <YOUR_VIRTUAL_KEY>" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
@@ -121,10 +124,10 @@ Your gateway ships with a zero-setup local database (`finops_gateway.db`):
 
 | Agent Key Alias | Virtual Key | Hard Budget Ceiling |
 | :--- | :--- | :--- |
-| `SUPPORT-AGENT` | `sk-finops-support` | **$25.00** |
-| `N8N-SCRAPER` | `sk-finops-n8n` | **$50.00** |
-| `RESEARCHER` | `sk-finops-researcher` | **$15.00** |
-| `TEST-AGENT` | `sk-finops-test` | **$1.00** |
+| `SUPPORT-AGENT` | `<YOUR_VIRTUAL_KEY>` | **$25.00** |
+| `N8N-SCRAPER` | `<YOUR_VIRTUAL_KEY>` | **$50.00** |
+| `RESEARCHER` | `<YOUR_VIRTUAL_KEY>` | **$15.00** |
+| `TEST-AGENT` | `<YOUR_VIRTUAL_KEY>` | **$1.00** |
 
 *Modify limits or add custom agent keys directly in `budget_db.py` or via standard SQLite.*
 

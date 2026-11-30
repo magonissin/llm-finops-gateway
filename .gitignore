@@ -27,3 +27,14 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+# Injected by repo-export
+*.py[cod]
+.export_manifest.json
+*.pem
+*.key
+certs/
+venv/
+.venv/
+*.log
+node_modules/
