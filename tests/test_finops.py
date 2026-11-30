@@ -109,17 +109,18 @@ class TestDynamicTriad(unittest.TestCase):
     # ── PATH 1: Budget Block ──────────────────────────────────────────────────
     def test_1_budget_block(self):
         """TEST-AGENT maxed out → HTTP 429."""
+        # Demo seed keys — not secrets (noqa: leak)
+        _key_test = "sk-finops-test"  # noqa: leak
         client = self._make_client()
         resp = client.post(
             "/v1/chat/completions",
             json={"model": "gpt-4o-mini",
                   "messages": [{"role": "user", "content": "Any update?"}]},
-            headers={"Authorization": "Bearer sk-finops-test"  # noqa: leak}
+            headers={"Authorization": f"Bearer {_key_test}"}
         )
         self.assertEqual(resp.status_code, 429,
                          f"Expected 429, got {resp.status_code}: {resp.text}")
         body = resp.json()
-        # gateway returns {"error": "Budget Limit Exceeded", ...}
         self.assertIn("budget", (body.get("error", "") + body.get("message", "")).lower(),
                       f"Budget wording missing: {body}")
         print("[PATH-1 Budget Block] ✅ PASS")
@@ -127,13 +128,13 @@ class TestDynamicTriad(unittest.TestCase):
     # ── PATH 2: Semantic HIT ──────────────────────────────────────────────────
     def test_2_semantic_hit(self):
         """Near-identical prompt → X-FinOps-Cache: HIT (N-gram engine threshold 0.85)."""
-        # Use a prompt that shares the same key n-grams for reliable HIT
+        _key_support = "sk-finops-support"  # noqa: leak
         client = self._make_client()
         resp = client.post(
             "/v1/chat/completions",
             json={"model": "gpt-4o-mini",
                   "messages": [{"role": "user", "content": "What is the capital of France"}]},
-            headers={"Authorization": "Bearer sk-finops-support"  # noqa: leak}
+            headers={"Authorization": f"Bearer {_key_support}"}
         )
         self.assertEqual(resp.status_code, 200,
                          f"Expected 200, got {resp.status_code}: {resp.text}")
@@ -162,12 +163,13 @@ class TestDynamicTriad(unittest.TestCase):
 
         with patch("gateway.httpx.AsyncClient", return_value=mock_client):
             client = self._make_client()
+            _key_support = "sk-finops-support"  # noqa: leak
             resp = client.post(
                 "/v1/chat/completions",
                 json={"model": "gpt-4o-mini",
                       "messages": [{"role": "user",
                                     "content": "xqz unique prompt 99823 quantum zebra triangulation"}]},
-                headers={"Authorization": "Bearer sk-finops-support"  # noqa: leak}
+                headers={"Authorization": f"Bearer {_key_support}"}
             )
 
         self.assertIn(resp.status_code, [200, 502],
