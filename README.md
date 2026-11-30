@@ -9,128 +9,203 @@
 
 </div>
 
-> **v2.1 — Zero-Model Edition** · No PyTorch · No sentence-transformers · Instant startup · Port 8780
+> **v2.1 — Zero-Model Edition** · No PyTorch · No sentence-transformers · Instant startup · Port `8780`
 >
-> Pure Python N-gram semantic engine — 2.5 GB lighter, deploys anywhere.
+> Pure Python N-gram semantic engine — 2.5 GB lighter, deploys anywhere with just 4 pip packages.
+
 ---
 
 ## ⚡ The Problem It Solves
 
-Multi-agent frameworks loop. They re-evaluate the same system prompts, analyze identical web pages, and retry failed commands. 
+Multi-agent frameworks loop. They re-evaluate the same system prompts, analyze identical web pages, and retry failed commands.
 A single runaway script in **n8n**, **CrewAI** or an autonomous coding session can burn **$500+ in OpenAI/Anthropic credits overnight**.
 
-**LLM FinOps Gateway** sits between your agents and your LLM provider to guarantee:
-1. **Hard Budget Ceilings:** If an agent reaches its max allowed dollar limit, it is blocked immediately *before* the request touches your credit card.
-2. **Semantic Cache — Zero-Model N-gram engine (threshold ≥ 0.85, no PyTorch required):** Similar prompts — not just identical — return in **<5ms at $0.00 cost**, cutting 30–50% of multi-agent token bills.
-3. **Real-time FinOps Telemetry:** `GET /finops/report` shows tokens saved, cost saved in USD, and per-agent budget consumption live.
-4. **Zero Code Changes:** 100% OpenAI API compatible. Just change the `base_url`.
+**LLM FinOps Gateway** sits between your agents and your LLM provider and guarantees:
+
+1. **Hard Budget Ceilings** — If an agent reaches its max dollar limit, the request is blocked *before* it touches your credit card.
+2. **Zero-Model Semantic Cache** — Similar prompts (N-gram cosine ≥ 0.85, no PyTorch) return in **< 5ms at $0.00**, cutting 30–50% of token bills.
+3. **Real-time Telemetry** — `GET /finops/report` shows tokens saved, cost saved in USD, and per-agent budget consumption live.
+4. **Zero Code Changes** — 100% OpenAI API compatible. Just change `base_url`.
 
 ---
 
-## 🚀 Where to Use It (SOTA 2027 Ecosystem)
-
-| Tool | How It Protects You |
-| :--- | :--- |
-| **n8n / Make Workflows** | Put FinOps Gateway as the OpenAI node endpoint. No more surprise $1,000 bills from infinite webhook retries. |
-| **Claude Code & OpenCode** | Point your terminal coding agent to `localhost:8088`. Restrict daily development budget to $10. |
-| **CrewAI / AutoGen / Swarms** | Eliminates repeated inter-agent chatter by serving cached consensus in 4ms. |
-| **Cursor / VS Code (Teams)** | Issue separate virtual keys to interns/junior devs with pre-allocated budgets. |
-| **OpenBot & Custom Telegram Bots** | Any bot that calls an OpenAI-compatible endpoint gets instant budget control per bot instance and cached FAQ replies at $0.00. |
-| **Hermes / Ollama / LM Studio** | Running local models? Use FinOps Gateway as a unified audit layer — same semantic cache works whether the upstream is cloud or local. |
-
----
-
-## 🛠️ Quick Start (30 Seconds)
+## 🚀 Quick Start (30 Seconds)
 
 ### 1. Clone & Install
+
 ```bash
-git clone https://github.com/your-username/llm-finops-gateway.git
+git clone https://github.com/magonissin/llm-finops-gateway.git
 cd llm-finops-gateway
 pip install -r requirements.txt
 ```
 
-### 2. Configure Upstream (Optional)
-By default, it routes to OpenRouter. Set your favorite provider in environment variables:
-```bash
-# Windows PowerShell
-$env:UPSTREAM_API_URL="https://openrouter.ai/api/v1"
-$env:UPSTREAM_API_KEY="sk-or-your-key-here"
+> **Requirements (4 packages, zero ML frameworks):**
+> `fastapi` · `uvicorn` · `httpx` · `aiosqlite`
 
-# Linux / Mac
+### 2. Configure Upstream
+
+```bash
+# Linux / macOS
 export UPSTREAM_API_URL="https://openrouter.ai/api/v1"
 export UPSTREAM_API_KEY="sk-or-your-key-here"
+
+# Windows PowerShell
+$env:UPSTREAM_API_URL = "https://openrouter.ai/api/v1"
+$env:UPSTREAM_API_KEY = "sk-or-your-key-here"
 ```
 
-### 3. Run the Gateway
+> Works with any OpenAI-compatible provider: OpenRouter, OpenAI, Azure, LiteLLM, Ollama, etc.
+
+### 3. Start the Gateway
+
+```bash
+uvicorn gateway:app --host 0.0.0.0 --port 8780
+```
+
+Or directly:
+
 ```bash
 python gateway.py
 ```
-*Gateway starts at `http://localhost:8088`.*
 
-### 4. Check Real-Time Savings
-```bash
-curl http://localhost:8088/finops/report
+Gateway starts at **`http://localhost:8780`**
+
+### 4. Point Your Agents Here
+
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://localhost:8780/v1",
+    api_key="<YOUR_VIRTUAL_KEY>"  # Virtual key tracked in local SQLite
+)
+
+response = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Analyze this data..."}]
+)
+print(response.choices[0].message.content)
 ```
+
+---
+
+## 🌐 Where to Use It
+
+| Tool | How It Protects You |
+| :--- | :--- |
+| **n8n / Make Workflows** | Set FinOps Gateway as the OpenAI node endpoint. No more surprise $1,000 bills from infinite webhook retries. |
+| **Claude Code & OpenCode** | Point your terminal coding agent to `localhost:8780`. Restrict daily budget to $10. |
+| **CrewAI / AutoGen / Swarms** | Eliminates repeated inter-agent chatter by serving cached consensus in < 5ms. |
+| **Cursor / VS Code (Teams)** | Issue separate virtual keys to devs with pre-allocated budgets. |
+| **Custom Telegram Bots** | Per-bot budget control and cached FAQ replies at $0.00. |
+| **Ollama / LM Studio** | Unified audit layer — same semantic cache works for local and cloud upstreams. |
+
+---
+
+## 🔑 Pre-configured Demo Keys
+
+Your gateway ships with a zero-setup SQLite database (`finops_gateway.db`) seeded automatically on first run:
+
+| Alias | Hard Budget |
+| :--- | :--- |
+| `SUPPORT-AGENT` | **$25.00** |
+| `N8N-SCRAPER` | **$50.00** |
+| `RESEARCHER` | **$15.00** |
+| `TEST-AGENT` | **$1.00** |
+
+> **Replace demo keys:** Edit `budget_db.py` → `init_db()` default agents, or `INSERT` directly into `finops_gateway.db` via any SQLite client.
+
+---
+
+## 📊 Telemetry API
+
+```bash
+curl http://localhost:8780/finops/report
+```
+
 ```json
 {
-  "cache_entries": 42,
-  "total_cache_hits": 138,
-  "total_tokens_saved": 195600,
-  "total_cost_saved_usd": 0.0978,
+  "cache_hits": 138,
+  "tokens_saved": 195600,
+  "cost_saved_usd": 0.0978,
+  "total_cache_entries": 42,
   "agents": [
-    {"agent": "N8N-SCRAPER", "spend_usd": 12.4, "budget_usd": 50.0, "pct_used": 24.8}
+    {"alias": "N8N-SCRAPER", "max_budget": 50.0, "current_spend": 12.4}
   ]
 }
 ```
 
 ---
 
-## 💻 How to Connect Any App
+## 🔧 Environment Variables
 
-Just change your SDK `base_url` and use your designated FinOps Virtual Key:
-
-### Python (OpenAI SDK)
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://localhost:8088/v1",
-    api_key="<YOUR_VIRTUAL_KEY>" # Virtual key tracked in your local SQLite DB
-)
-
-response = client.chat.completions.create(
-    model="deepseek/deepseek-chat",
-    messages=[{"role": "user", "content": "Analyze this data..."}]
-)
-print(response.choices[0].message.content)
-```
-
-### cURL
-```bash
-curl http://localhost:8088/v1/chat/completions \
-  -H "Authorization: Bearer <YOUR_VIRTUAL_KEY>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gpt-4o",
-    "messages": [{"role": "user", "content": "ping"}]
-  }'
-```
-
----
-
-## 📊 Pre-configured Virtual Keys (Demo Seed)
-
-Your gateway ships with a zero-setup local database (`finops_gateway.db`):
-
-| Agent Key Alias | Virtual Key | Hard Budget Ceiling |
+| Variable | Default | Description |
 | :--- | :--- | :--- |
-| `SUPPORT-AGENT` | `<YOUR_VIRTUAL_KEY>` | **$25.00** |
-| `N8N-SCRAPER` | `<YOUR_VIRTUAL_KEY>` | **$50.00** |
-| `RESEARCHER` | `<YOUR_VIRTUAL_KEY>` | **$15.00** |
-| `TEST-AGENT` | `<YOUR_VIRTUAL_KEY>` | **$1.00** |
-
-*Modify limits or add custom agent keys directly in `budget_db.py` or via standard SQLite.*
+| `UPSTREAM_API_URL` | `https://openrouter.ai/api/v1` | Your LLM provider base URL |
+| `UPSTREAM_API_KEY` | _(empty)_ | Provider API key (optional if using virtual keys) |
+| `SEMANTIC_THRESHOLD` | `0.85` | Cosine similarity threshold for cache HITs |
+| `PORT` | `8780` | Gateway listen port |
+| `HOST` | `0.0.0.0` | Gateway bind address |
 
 ---
 
-*Licensed under the MIT License.*
+## 🏗️ Architecture
+
+```
+Your Agent / App
+      │
+      ▼  POST /v1/chat/completions  +  Authorization: Bearer <virtual_key>
+┌─────────────────────────────────────┐
+│         LLM FinOps Gateway          │
+│                                     │
+│  1. Pre-flight Budget Guard         │  → 429 if agent over budget
+│  2. Zero-Model Semantic Cache       │  → HIT: return in < 5ms, $0.00
+│  3. Transparent Upstream Proxy      │  → MISS: forward + store in cache
+└─────────────────────────────────────┘
+      │
+      ▼  OpenAI-compatible upstream
+ OpenRouter / OpenAI / Azure / Ollama
+```
+
+---
+
+## 🧪 Running Tests
+
+```bash
+# Install test dependency (included in fastapi extras)
+pip install pytest pytest-mock
+
+# Run DynamicTriadTest (Budget Block + Semantic HIT + Upstream MISS)
+PYTHONPATH=. pytest tests/ -v
+```
+
+Expected output:
+```
+tests/test_finops.py::TestDynamicTriad::test_1_budget_block   PASSED  [PATH-1 Budget Block] ✅
+tests/test_finops.py::TestDynamicTriad::test_2_semantic_hit   PASSED  [PATH-2 Semantic HIT] ✅
+tests/test_finops.py::TestDynamicTriad::test_3_upstream_miss  PASSED  [PATH-3 Upstream MISS] ✅
+```
+
+---
+
+## 📦 Project Structure
+
+```
+llm-finops-gateway/
+├── gateway.py          # FastAPI app — main proxy & budget guard
+├── budget_db.py        # SQLite async — budget control + semantic cache store
+├── engine.py           # Zero-Model N-gram similarity engine (pure Python)
+├── telemetry.py        # /finops/report endpoint router
+├── requirements.txt    # 4 packages — no ML frameworks
+├── tests/
+│   └── test_finops.py  # DynamicTriadTest (3 critical paths)
+└── assets/
+    ├── banner.svg
+    └── demo.svg
+```
+
+---
+
+## 📄 License
+
+Licensed under the [Apache 2.0 License](LICENSE).

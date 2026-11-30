@@ -3,10 +3,13 @@ from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 import asyncio
 import httpx
+import logging
 import os
 import uvicorn
 import budget_db
 from telemetry import router as telemetry_router
+
+logger = logging.getLogger("finops")
 
 # ── Config ────────────────────────────────────────────────────────────────────
 UPSTREAM_URL     = os.environ.get("UPSTREAM_API_URL", "https://openrouter.ai/api/v1")
@@ -19,7 +22,7 @@ HOST             = os.environ.get("HOST", "0.0.0.0")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await budget_db.init_db()
-    print("[FinOps] Gateway ready — Zero-Model Semantic Cache & Pre-flight Budget Guard active.")
+    logger.info("[FinOps] Gateway ready — Zero-Model Semantic Cache & Pre-flight Budget Guard active.")
     yield
 
 
